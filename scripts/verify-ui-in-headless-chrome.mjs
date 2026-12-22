@@ -34,8 +34,8 @@ const ok = (cond, what) => {
   if (!cond) problems.push(what);
 };
 
-async function open({ lang = "vi", theme = "light", width = 1180, height = 660, ...options } = {}) {
-  const page = await browser.newPage({ viewport: { width, height }, colorScheme: theme });
+async function open({ lang = "vi", theme = "light", width = 1180, height = 660, deviceScaleFactor = 1, ...options } = {}) {
+  const page = await browser.newPage({ viewport: { width, height }, colorScheme: theme, deviceScaleFactor });
   page.on("pageerror", (e) => problems.push(`page error: ${e}`));
   page.on("console", (m) => m.type() === "error" && !/404/.test(m.text()) && problems.push(`console: ${m.text()}`));
   await page.addInitScript(installFakeBackend, { lang, ...options });
@@ -190,14 +190,27 @@ async function logAndSettings() {
   await page.close();
 }
 
-async function looks() {
-  // Hai ảnh trong README.
-  for (const lang of ["vi", "en"]) {
-    const page = await open({ lang, height: 720 });
+/** Thư mục vừa được thêm vào "không đụng tới" phải biến khỏi danh sách dọn mà không cần bấm quét lại. */
+async function leftAlone() {
+  for (const slow of [5, 150]) { // 150: thêm trong lúc lần quét đầu còn đang chạy
+    const page = await open({ slow, folder: "C:\\Users\\an\\AppData\\Local\\uv" });
+    if (slow === 5) await scanned(page);
+    await go(page, "settings");
+    await page.click('[data-key="add:excluded_roots"]');
+    await page.waitForSelector(".row:has-text('Local\\\\uv')");
+    await go(page, "clean");
     await scanned(page);
-    await shot(page, `readme-${lang}`);
+    ok((await calls(page, "scan_catalog")).length === 2, `excluding a folder scans once more (slow ${slow})`);
+    await page.click('[data-key="go"]');
+    await page.click('dialog [data-key="ok"], dialog .btn.main');
+    await page.waitForFunction(() => window.__calls.some(([c]) => c === "clean"));
+    const sent = (await calls(page, "clean"))[0].items.map((i) => i.id);
+    ok(sent.length > 3 && !sent.includes("uv-cache"), `an excluded folder is not sent for cleaning (slow ${slow}): ${sent}`);
     await page.close();
   }
+}
+
+async function looks() {
   const dark = await open({ theme: "dark", lang: "en" });
   await scanned(dark);
   await shot(dark, "clean-dark-en");
@@ -218,7 +231,20 @@ async function looks() {
   await small.close();
 }
 
-const flows = { cleaning, storage, apps, tools, logAndSettings, looks };
+/** Ảnh cho README và trang giới thiệu, chỉ chụp lại khi chạy với `--images`. */
+async function images() {
+  if (!process.argv.includes("--images")) return;
+  for (const lang of ["vi", "en"]) {
+    for (const theme of ["light", "dark"]) {
+      const page = await open({ lang, theme, height: 720, deviceScaleFactor: 2 });
+      await scanned(page);
+      await page.screenshot({ path: path.join(here, "..", "docs", "img", `clean-${lang}-${theme}.png`) });
+      await page.close();
+    }
+  }
+}
+
+const flows = { images, cleaning, storage, apps, tools, logAndSettings, leftAlone, looks };
 await Promise.all(Object.entries(flows).map(([name, run]) => run().catch((e) => problems.push(`${name}: ${String(e).split("\n").slice(0, 3).join(" ")}`))));
 await browser.close();
 server.close();
